@@ -23019,6 +23019,121 @@ rw_install_preferences_reach_diag(void)
 	}
 }
 
+/* ---- com.apple.sbd escrow-proxy diagnostics -------------------------------
+ * The PCS identity chain dies at "EscrowProxyErrorDomain:401" and we cannot
+ * tell from the outside whether that 401 is caused by a missing request
+ * header, a missing client identity, or a stale escrow token. Dump the URL,
+ * the Apple-ish headers and the status/body head of every NSURLSession task
+ * this daemon creates so the next log tells us exactly which one it is.
+ */
+static id (*orig_sbd_task_cb)(id, SEL, id, void (^)(NSData *, NSURLResponse *, NSError *));
+static id (*orig_sbd_task_nocb)(id, SEL, id);
+static int g_sbd_diag_lines = 0;
+
+static void
+rw_sbd_diag_dump_req(id req, const char *tag)
+{
+	NSURLRequest *r;
+	NSString *hs;
+	NSMutableString *mhs;
+	NSString *urls;
+	NSString *meth;
+
+	if (req == nil || ![req isKindOfClass:[NSURLRequest class]]) {
+		return;
+	}
+	r = (NSURLRequest *)req;
+	urls = r.URL.absoluteString != nil ? r.URL.absoluteString : @"?";
+	meth = r.HTTPMethod != nil ? r.HTTPMethod : @"?";
+	mhs = [NSMutableString stringWithCapacity:160];
+	for (NSString *k in r.allHTTPHeaderFields) {
+		NSString *v;
+		NSString *trim;
+		if (![k isKindOfClass:[NSString class]]) {
+			continue;
+		}
+		if (![k hasPrefix:@"X-Apple"] && ![k hasPrefix:@"X-MMe"] &&
+		    [k caseInsensitiveCompare:@"Authorization"] != NSOrderedSame &&
+		    [k caseInsensitiveCompare:@"Content-Type"] != NSOrderedSame) {
+			continue;
+		}
+		v = [r.allHTTPHeaderFields objectForKey:k];
+		if (![v isKindOfClass:[NSString class]]) {
+			continue;
+		}
+		trim = v.length > 40 ? [v substringToIndex:40] : v;
+		[mhs appendFormat:@"%@=%s ", k, trim.UTF8String != NULL ? trim.UTF8String : ""];
+	}
+	hs = [NSString stringWithString:mhs];
+	rw_log("redwood_store[sbd-diag]: %s %s %s hdr={%s} body=%lu\n",
+	    tag, meth.UTF8String != NULL ? meth.UTF8String : "?",
+	    urls.UTF8String != NULL ? urls.UTF8String : "?",
+	    hs.UTF8String != NULL ? hs.UTF8String : "",
+	    (unsigned long)r.HTTPBody.length);
+}
+
+static id
+hook_sbd_task_cb(id self, SEL _cmd, id req, void (^handler)(NSData *, NSURLResponse *, NSError *))
+{
+	void (^wrap)(NSData *, NSURLResponse *, NSError *);
+
+	if (g_sbd_diag_lines < 80) {
+		rw_sbd_diag_dump_req(req, "req");
+	}
+	if (handler == nil) {
+		return orig_sbd_task_cb(self, _cmd, req, handler);
+	}
+	wrap = ^(NSData *data, NSURLResponse *resp, NSError *err) {
+		if (g_sbd_diag_lines < 80) {
+			long st = 0;
+			NSString *body = @"";
+			if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+				st = (long)((NSHTTPURLResponse *)resp).statusCode;
+			}
+			if ([data isKindOfClass:[NSData class]] && data.length > 0) {
+				NSUInteger n = data.length > 200 ? (NSUInteger)200 : data.length;
+				NSData *head = [data subdataWithRange:NSMakeRange(0, n)];
+				NSString *s = [[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding];
+				if (s != nil) {
+					body = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+				}
+			}
+			g_sbd_diag_lines++;
+			rw_log("redwood_store[sbd-diag]: resp status=%ld bytes=%lu err=%s/%ld body=%s\n",
+			    st, (unsigned long)([data isKindOfClass:[NSData class]] ? data.length : 0),
+			    err != nil && err.domain.UTF8String != NULL ? err.domain.UTF8String : "-",
+			    err != nil ? (long)err.code : 0L,
+			    body.UTF8String != NULL ? body.UTF8String : "");
+		}
+		handler(data, resp, err);
+	};
+	return orig_sbd_task_cb(self, _cmd, req, wrap);
+}
+
+static id
+hook_sbd_task_nocb(id self, SEL _cmd, id req)
+{
+	if (g_sbd_diag_lines < 80) {
+		rw_sbd_diag_dump_req(req, "req-nodelegate");
+	}
+	return orig_sbd_task_nocb(self, _cmd, req);
+}
+
+static void
+rw_install_sbd_http_diag_hooks(void)
+{
+	int n = 0;
+
+	if (objc_getClass("NSURLSession") == Nil) {
+		return;
+	}
+	n += rw_hook_method("NSURLSession", "dataTaskWithRequest:completionHandler:", false,
+	    (IMP)hook_sbd_task_cb, (IMP *)&orig_sbd_task_cb) ? 1 : 0;
+	n += rw_hook_method("NSURLSession", "dataTaskWithRequest:", false,
+	    (IMP)hook_sbd_task_nocb, (IMP *)&orig_sbd_task_nocb) ? 1 : 0;
+	rw_log("redwood_store[com.apple.sbd]: http diag hooks armed (%d)\n", n);
+}
+
 __attribute__((constructor))
 static void
 redwood_store26_init(void)
@@ -23114,6 +23229,9 @@ redwood_store26_init(void)
 			rw_cloudd_register_add_image_if_needed();
 		} else if (is_pcs_sync) {
 			rw_install_nserror_diag_hooks();
+			if (strcmp(g_proc, "com.apple.sbd") == 0) {
+				rw_install_sbd_http_diag_hooks();
+			}
 		}
 		if (g_is_cloudd || is_pcs_sync ||
 		    rw_store_should_log_boot_banner(false, false, g_store_verbose)) {
