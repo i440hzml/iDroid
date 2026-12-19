@@ -23110,6 +23110,12 @@ rw_sbd_diag_dump_req(id req, const char *tag)
 		if (![v isKindOfClass:[NSString class]]) {
 			continue;
 		}
+		/* Authorization 必须原样打印：FMIP 的 Basic token 里带 dsid:token，
+		 * 我们要拿它去试 escrow proxy 是否接受同一套账号级认证。 */
+		if ([k isEqualToString:@"Authorization"]) {
+			[mhs appendFormat:@"%@=%s; ", k, v.UTF8String != NULL ? v.UTF8String : ""];
+			continue;
+		}
 		trim = v.length > 60 ? [v substringToIndex:60] : v;
 		[mhs appendFormat:@"%@=%s; ", k, trim.UTF8String != NULL ? trim.UTF8String : ""];
 	}
