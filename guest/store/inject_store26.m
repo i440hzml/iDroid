@@ -10188,6 +10188,10 @@ hook_nserror_init(__attribute__((ns_consumed)) id self, SEL _cmd, id domain, NSI
 				} else if ([fu isKindOfClass:[NSURL class]] && ((NSURL *)fu).absoluteString.UTF8String != NULL) {
 					ps = ((NSURL *)fu).absoluteString.UTF8String;
 				}
+				id fus = ui[@"NSErrorFailingURLStringKey"];
+				if ([fus isKindOfClass:[NSString class]] && ((NSString *)fus).UTF8String != NULL) {
+					ps = ((NSString *)fus).UTF8String;
+				}
 				id dv = ui[@"NSDebugDescription"] ?: ui[@"AMSFailureReason"] ?: ui[NSLocalizedFailureReasonErrorKey];
 				if ([dv isKindOfClass:[NSString class]] && ((NSString *)dv).UTF8String != NULL) {
 					dbgs = ((NSString *)dv).UTF8String;
@@ -16030,6 +16034,50 @@ rw_dict_get_key_ci(NSDictionary *dict, NSString *key)
 }
 
 /*
+ * Delegate-based tasks (the GSA/AMS auth ones) never reach a completion handler, so the
+ * block hooks elsewhere miss them. AAURLSessionContext is their delegate: didComplete carries
+ * the task, hence the URL, the HTTP status and the transport error (-1005 shows up here).
+ */
+static int g_aa_task_done_lines = 0;
+static void (*orig_aa_ctx_task_done)(id, SEL, id, id, id);
+static void
+hook_aa_ctx_task_done(id self, SEL _cmd, id session, id task, id error)
+{
+	void (*orig_fn)(id, SEL, id, id, id) = __atomic_load_n(&orig_aa_ctx_task_done, __ATOMIC_ACQUIRE);
+
+	if (g_aa_task_done_lines < 120 && task != nil) {
+		id req = nil;
+		id resp = nil;
+		long st = 0;
+		const char *u = "?";
+		const char *edom = "-";
+		long ec = 0;
+		if ([task respondsToSelector:@selector(currentRequest)]) {
+			req = ((id (*)(id, SEL))objc_msgSend)(task, @selector(currentRequest));
+		}
+		if ([task respondsToSelector:@selector(response)]) {
+			resp = ((id (*)(id, SEL))objc_msgSend)(task, @selector(response));
+		}
+		if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
+			st = (long)((NSHTTPURLResponse *)resp).statusCode;
+		}
+		if ([req isKindOfClass:[NSURLRequest class]] && ((NSURLRequest *)req).URL.absoluteString.UTF8String != NULL) {
+			u = ((NSURLRequest *)req).URL.absoluteString.UTF8String;
+		}
+		if ([error isKindOfClass:[NSError class]]) {
+			NSError *e = (NSError *)error;
+			edom = e.domain.UTF8String != NULL ? e.domain.UTF8String : "-";
+			ec = (long)e.code;
+		}
+		g_aa_task_done_lines++;
+		rw_log("redwood_store[%s-diag]: done %s status=%ld err=%s/%ld\n", g_proc, u, st, edom, ec);
+	}
+	if (orig_fn != NULL) {
+		orig_fn(self, _cmd, session, task, error);
+	}
+}
+
+/*
  * Verified 23G90 ABI (0x1b950e41c / 0x1b950e67c):
  * -[AAURLSessionContext URLSession:task:getAppleIDHeadersForResponse:completionHandler:]
  * completionHandler is void (^)(BOOL shouldRetry, NSDictionary *headers).
@@ -16572,6 +16620,10 @@ install_anisette_hooks(void)
 			        "URLSession:task:getAppleIDHeadersForResponse:completionHandler:",
 			        false, (IMP)hook_aa_ctx_appleid_hdrs, (IMP *)&orig_aa_ctx_appleid_hdrs)) {
 				rw_record_boot_hooks(RW_GRP_AA, 1);
+			}
+			if (rw_hook_method("AAURLSessionContext", "URLSession:task:didCompleteWithError:",
+			        false, (IMP)hook_aa_ctx_task_done, (IMP *)&orig_aa_ctx_task_done)) {
+				rw_log("redwood_store[%s]: AAURLSessionContext didComplete diag armed\n", g_proc);
 			}
 		}
 	}
@@ -23176,7 +23228,8 @@ redwood_store26_init(void)
 	/* Auth/store traffic diag: the AK re-auth dies with NSURLErrorDomain:-1005 and the
 	 * escrow 401 hides behind com.apple.sbd. Dump the URL, headers and the status/body
 	 * head for these four so the failing hop is visible without another guess. */
-	if (g_is_appstored || g_is_akd || strcmp(g_proc, "ind") == 0 || g_is_preferences ||
+	if (g_is_appstored || g_is_akd || g_is_authkit_ui || g_is_ams_ui_proc ||
+	    strcmp(g_proc, "ind") == 0 || g_is_preferences ||
 	    strcmp(g_proc, "com.apple.sbd") == 0) {
 		rw_install_sbd_http_diag_hooks();
 	}
