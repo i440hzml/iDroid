@@ -23196,12 +23196,30 @@ rw_sbd_escrow_fake(id req, NSData **pdata, NSURLResponse **presp)
 	/* get_club_cert 也一起假成功：真正的 club 证书拿不到（401 -3001），
 	 * 先给一个"成功但无证书"的响应，看 sbd 是继续往下建 PCS 还是报解析错误。 */
 	if ([s containsString:@"get_club_cert"]) {
+		NSData *xmlOverride;
+		NSData *certBlob;
+
 		mode = rw_escrow_fake_mode();
 		if (mode <= 0) {
 			return NO;
 		}
-		body = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>success</key><true/></dict></plist>";
-		fake = [body dataUsingEncoding:NSUTF8StringEncoding];
+		/* 文件驱动，便于不重新出包也能试不同响应结构：
+		 *   /private/var/hakios_sapd/escrow_club.xml      原样当作响应体
+		 *   /private/var/hakios_sapd/escrow_club_cert.der 塞进常见证书键各一份
+		 */
+		xmlOverride = [NSData dataWithContentsOfFile:@"/private/var/hakios_sapd/escrow_club.xml"];
+		if (xmlOverride.length > 0) {
+			fake = xmlOverride;
+		} else {
+			certBlob = [NSData dataWithContentsOfFile:@"/private/var/hakios_sapd/escrow_club_cert.der"];
+			if (certBlob.length > 0) {
+				NSString *b64 = [certBlob base64EncodedStringWithOptions:0];
+				body = [NSString stringWithFormat:@"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>success</key><true/><key>certificate</key><data>%@</data><key>cert</key><data>%@</data><key>clubCert</key><data>%@</data><key>club_cert</key><data>%@</data></dict></plist>", b64, b64, b64, b64];
+			} else {
+				body = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>success</key><true/></dict></plist>";
+			}
+			fake = [body dataUsingEncoding:NSUTF8StringEncoding];
+		}
 		if (fake == nil) {
 			return NO;
 		}
@@ -23215,8 +23233,9 @@ rw_sbd_escrow_fake(id req, NSData **pdata, NSURLResponse **presp)
 		}
 		*pdata = fake;
 		*presp = r2;
-		rw_log("redwood_store[%s-diag]: escrow-fake club mode=%d applied url=%s\n",
-		    g_proc, mode, s.UTF8String != NULL ? s.UTF8String : "?");
+		rw_log("redwood_store[%s-diag]: escrow-fake club mode=%d bytes=%lu xml=%d cert=%d\n",
+		    g_proc, mode, (unsigned long)fake.length,
+		    xmlOverride.length > 0 ? 1 : 0, certBlob.length > 0 ? 1 : 0);
 		return YES;
 	}
 	if (![s containsString:@"get_records"]) {
