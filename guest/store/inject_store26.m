@@ -23131,6 +23131,91 @@ rw_sbd_diag_dump_req(id req, const char *tag)
 	    body.UTF8String != NULL ? body.UTF8String : "");
 }
 
+/* Escrow-proxy "no record" synthesis -----------------------------------------
+ * The guest has no escrow credential in the keychain, so every
+ * /escrowproxy/api/get_records comes back 401 / -3001 "Authentication failed"
+ * and PCS identity setup aborts before SetupIdentities ever runs. A brand-new
+ * Apple account without a keychain escrow record is a *normal* state, so when
+ * the request is get_records we hand the daemon a synthetic success answer
+ * instead of the 401. Mode comes from /private/var/hakios_sapd/escrow_fake.txt:
+ *   1 (default) = <dict><key>success</key><true/></dict>
+ *   2           = success + <key>record</key><dict/>
+ *   0           = disabled (raw 401 passes through)
+ */
+static int
+rw_escrow_fake_mode(void)
+{
+	int fd;
+	char buf[32];
+	ssize_t n;
+
+	fd = open("/private/var/hakios_sapd/escrow_fake.txt", O_RDONLY);
+	if (fd < 0) {
+		return 1;
+	}
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) {
+		return 1;
+	}
+	buf[n] = '\0';
+	if (buf[0] == '0') {
+		return 0;
+	}
+	if (buf[0] == '2') {
+		return 2;
+	}
+	return 1;
+}
+
+static BOOL
+rw_sbd_escrow_fake(id req, NSData **pdata, NSURLResponse **presp)
+{
+	NSURL *u;
+	NSString *s;
+	NSString *body;
+	NSData *fake;
+	NSHTTPURLResponse *r2;
+	int mode;
+	NSDictionary *hdrs;
+
+	if (pdata == NULL || presp == NULL || req == nil || ![req isKindOfClass:[NSURLRequest class]]) {
+		return NO;
+	}
+	u = [(NSURLRequest *)req URL];
+	s = u.absoluteString;
+	if (s == nil || ![s containsString:@"escrowproxy"] || ![s containsString:@"get_records"]) {
+		return NO;
+	}
+	mode = rw_escrow_fake_mode();
+	if (mode <= 0) {
+		return NO;
+	}
+	if (mode == 2) {
+		body = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>success</key><true/><key>record</key><dict/></dict></plist>";
+	} else {
+		body = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>success</key><true/></dict></plist>";
+	}
+	fake = [body dataUsingEncoding:NSUTF8StringEncoding];
+	if (fake == nil) {
+		return NO;
+	}
+	hdrs = @{ @"Content-Type" : @"text/xml; charset=UTF-8" };
+	if ([NSHTTPURLResponse instancesRespondToSelector:@selector(initWithURL:statusCode:HTTPVersion:headerFields:)]) {
+		r2 = [[NSHTTPURLResponse alloc] initWithURL:u statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:hdrs];
+	} else {
+		r2 = nil;
+	}
+	if (r2 == nil) {
+		return NO;
+	}
+	*pdata = fake;
+	*presp = r2;
+	rw_log("redwood_store[%s-diag]: escrow-fake mode=%d applied url=%s\n",
+	    g_proc, mode, s.UTF8String != NULL ? s.UTF8String : "?");
+	return YES;
+}
+
 static id
 hook_sbd_task_cb(id self, SEL _cmd, id req, void (^handler)(NSData *, NSURLResponse *, NSError *))
 {
@@ -23143,15 +23228,21 @@ hook_sbd_task_cb(id self, SEL _cmd, id req, void (^handler)(NSData *, NSURLRespo
 		return orig_sbd_task_cb(self, _cmd, req, handler);
 	}
 	wrap = ^(NSData *data, NSURLResponse *resp, NSError *err) {
+		NSData *useData = data;
+		NSURLResponse *useResp = resp;
+
+		if (rw_sbd_escrow_fake(req, &useData, &useResp)) {
+			err = nil;
+		}
 		if (g_sbd_diag_lines < 80) {
 			long st = 0;
 			NSString *body = @"";
-			if ([resp isKindOfClass:[NSHTTPURLResponse class]]) {
-				st = (long)((NSHTTPURLResponse *)resp).statusCode;
+			if ([useResp isKindOfClass:[NSHTTPURLResponse class]]) {
+				st = (long)((NSHTTPURLResponse *)useResp).statusCode;
 			}
-			if ([data isKindOfClass:[NSData class]] && data.length > 0) {
-				NSUInteger n = data.length > 700 ? (NSUInteger)700 : data.length;
-				NSData *head = [data subdataWithRange:NSMakeRange(0, n)];
+			if ([useData isKindOfClass:[NSData class]] && useData.length > 0) {
+				NSUInteger n = useData.length > 700 ? (NSUInteger)700 : useData.length;
+				NSData *head = [useData subdataWithRange:NSMakeRange(0, n)];
 				NSString *s = [[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding];
 				if (s != nil) {
 					body = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
@@ -23159,12 +23250,12 @@ hook_sbd_task_cb(id self, SEL _cmd, id req, void (^handler)(NSData *, NSURLRespo
 			}
 			g_sbd_diag_lines++;
 			rw_log("redwood_store[%s-diag]: resp status=%ld bytes=%lu err=%s/%ld body=%s\n",
-			    g_proc, st, (unsigned long)([data isKindOfClass:[NSData class]] ? data.length : 0),
+			    g_proc, st, (unsigned long)([useData isKindOfClass:[NSData class]] ? useData.length : 0),
 			    err != nil && err.domain.UTF8String != NULL ? err.domain.UTF8String : "-",
 			    err != nil ? (long)err.code : 0L,
 			    body.UTF8String != NULL ? body.UTF8String : "");
 		}
-		handler(data, resp, err);
+		handler(useData, useResp, err);
 	};
 	return orig_sbd_task_cb(self, _cmd, req, wrap);
 }
