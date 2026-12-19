@@ -2504,7 +2504,15 @@ rw_proc_is_icloud_kc_only(const char *proc)
 	       strcmp(proc, "SecureBackupDaemon") == 0 ||
 	       strcmp(proc, "ckdiscretionaryd") == 0 ||
 	       strcmp(proc, "ProtectedCloudKeySyncing") == 0 ||
-	       strcmp(proc, "iCloudDriveFileProvider") == 0;
+	       strcmp(proc, "iCloudDriveFileProvider") == 0 ||
+	       /* Find My: findmydeviced/findmylocated keep the FMIP identity and the
+	        * local-device record in the keychain, written with an akpu protection
+	        * class. Without the passcode set on this hardware those writes fail and
+	        * the device list in Find My keeps spinning, so they need cku too. */
+	       strcmp(proc, "findmylocated") == 0 ||
+	       strcmp(proc, "findmydeviced") == 0 ||
+	       strcmp(proc, "searchpartyd") == 0 ||
+	       strcmp(proc, "fmfd") == 0;
 }
 
 static inline __attribute__((unused)) bool
@@ -3677,7 +3685,13 @@ rw_store_should_tee_appstore_diag(void)
 	    strcmp(g_proc, "amsaccountsd") == 0 ||
 	    strcmp(g_proc, "amsengagementd") == 0 ||
 	    strcmp(g_proc, "storekitd") == 0 ||
-	    strcmp(g_proc, "itunesstored") == 0;
+	    strcmp(g_proc, "itunesstored") == 0 ||
+	    /* Find My daemons: tee their NSURLSession traffic so the FMIP device-list
+	     * request and its HTTP status are visible in appstore_diag.log. */
+	    strcmp(g_proc, "findmylocated") == 0 ||
+	    strcmp(g_proc, "findmydeviced") == 0 ||
+	    strcmp(g_proc, "searchpartyd") == 0 ||
+	    strcmp(g_proc, "fmfd") == 0;
 }
 
 static void
