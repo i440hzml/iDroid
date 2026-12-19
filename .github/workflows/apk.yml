@@ -431,8 +431,7 @@ jobs:
   beta:
     if: >-
       !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
-      # TEMP(i440hzml): allow the beta release without the ANDROID_KEYSTORE secret so the
-      # APK can be fetched from a public release asset. Reverted in the next commit.
+      && needs.build.outputs.signed == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:
