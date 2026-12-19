@@ -2501,6 +2501,8 @@ rw_proc_is_icloud_kc_only(const char *proc)
 	       strcmp(proc, "dataaccessd") == 0 ||
 	       strcmp(proc, "calaccessd") == 0 ||
 	       strcmp(proc, "com.apple.sbd") == 0 ||
+	       strcmp(proc, "SecureBackupDaemon") == 0 ||
+	       strcmp(proc, "ckdiscretionaryd") == 0 ||
 	       strcmp(proc, "ProtectedCloudKeySyncing") == 0 ||
 	       strcmp(proc, "iCloudDriveFileProvider") == 0;
 }

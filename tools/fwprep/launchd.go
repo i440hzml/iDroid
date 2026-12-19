@@ -19,7 +19,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v34\n"
+const launchdPruneVersion = "p1-2-v35\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -259,6 +259,17 @@ var launchdDisabledLabels = []string{
 // watchOS keeps the previous disabled behavior via disabledLabels(true).
 var accountServiceLabels = []string{
 	"com.apple.cloudd",
+	// iCloud's ProtectedCloudStorage (PCS) layer. SecureBackupDaemon builds the 33 standard
+	// PCS identities the account needs; without it cloudd answers CKErrorDomain:9 "No iCloud
+	// account is configured" and Settings' iCloud pane fails with "Server Connection Failed"
+	// even though the Apple Account itself signed in. ckdiscretionaryd schedules the CloudKit
+	// and PCS work, cloudphotod serves iCloud Photos and the protectedcloudkeysyncing agent
+	// keeps iCloud Keychain in step.
+	"com.apple.SecureBackupDaemon",
+	"com.apple.ckdiscretionaryd",
+	"com.apple.cloudphotod",
+	"com.apple.bird",
+	"com.apple.protectedcloudstorage.protectedcloudkeysyncing",
 	"com.apple.apsd",
 	"com.apple.appleaccountd",
 	"com.apple.appleidsetupd",
