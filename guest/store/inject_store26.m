@@ -189,7 +189,8 @@ rw_proc_wants_aa_hooks(const char *proc)
 	    strcmp(proc, "appleaccountd") == 0 ||
 	    strcmp(proc, "accountsd") == 0 ||
 	    strcmp(proc, "ind") == 0 ||
-	    strcmp(proc, "familycircled") == 0;
+	    strcmp(proc, "familycircled") == 0 ||
+	    strcmp(proc, "com.apple.sbd") == 0;
 }
 
 static inline bool
@@ -3034,7 +3035,8 @@ rw_proc_wants_icloud_identity_align(const char *proc)
 	       strcmp(proc, "Preferences") == 0 ||
 	       strcmp(proc, "ind") == 0 ||
 	       strcmp(proc, "familycircled") == 0 ||
-	       strcmp(proc, "cloudd") == 0;
+	       strcmp(proc, "cloudd") == 0 ||
+	       strcmp(proc, "com.apple.sbd") == 0;
 }
 
 /*
@@ -23464,6 +23466,10 @@ redwood_store26_init(void)
 			rw_cloudd_register_add_image_if_needed();
 		} else if (is_pcs_sync) {
 			rw_install_nserror_diag_hooks();
+			/* sbd 的 escrow 请求必须带上和对齐过的 iCloud 身份（X-Apple-Device-Id
+			 * 等），否则 escrowproxy 一律 401 -3001。AARequest/AAURLSessionContext
+			 * 的身份对齐钩子就在这里装上。 */
+			install_anisette_hooks();
 		}
 		if (g_is_cloudd || is_pcs_sync ||
 		    rw_store_should_log_boot_banner(false, false, g_store_verbose)) {
