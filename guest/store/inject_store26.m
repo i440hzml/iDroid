@@ -23072,8 +23072,8 @@ rw_sbd_diag_dump_req(id req, const char *tag)
 	} else if (r.HTTPBodyStream != nil) {
 		body = @"(stream)";
 	}
-	rw_log("redwood_store[sbd-diag]: %s %s %s hdr={%s} body=%s\n",
-	    tag, meth.UTF8String != NULL ? meth.UTF8String : "?",
+	rw_log("redwood_store[%s-diag]: %s %s %s hdr={%s} body=%s\n",
+	    g_proc, tag, meth.UTF8String != NULL ? meth.UTF8String : "?",
 	    urls.UTF8String != NULL ? urls.UTF8String : "?",
 	    hs.UTF8String != NULL ? hs.UTF8String : "",
 	    body.UTF8String != NULL ? body.UTF8String : "");
@@ -23106,8 +23106,8 @@ hook_sbd_task_cb(id self, SEL _cmd, id req, void (^handler)(NSData *, NSURLRespo
 				}
 			}
 			g_sbd_diag_lines++;
-			rw_log("redwood_store[sbd-diag]: resp status=%ld bytes=%lu err=%s/%ld body=%s\n",
-			    st, (unsigned long)([data isKindOfClass:[NSData class]] ? data.length : 0),
+			rw_log("redwood_store[%s-diag]: resp status=%ld bytes=%lu err=%s/%ld body=%s\n",
+			    g_proc, st, (unsigned long)([data isKindOfClass:[NSData class]] ? data.length : 0),
 			    err != nil && err.domain.UTF8String != NULL ? err.domain.UTF8String : "-",
 			    err != nil ? (long)err.code : 0L,
 			    body.UTF8String != NULL ? body.UTF8String : "");
@@ -23138,7 +23138,7 @@ rw_install_sbd_http_diag_hooks(void)
 	    (IMP)hook_sbd_task_cb, (IMP *)&orig_sbd_task_cb) ? 1 : 0;
 	n += rw_hook_method("NSURLSession", "dataTaskWithRequest:", false,
 	    (IMP)hook_sbd_task_nocb, (IMP *)&orig_sbd_task_nocb) ? 1 : 0;
-	rw_log("redwood_store[com.apple.sbd]: http diag hooks armed (%d)\n", n);
+	rw_log("redwood_store[%s]: http diag hooks armed (%d)\n", g_proc, n);
 }
 
 __attribute__((constructor))
@@ -23173,6 +23173,13 @@ redwood_store26_init(void)
 	g_is_itunescloudd = rw_proc_is_itunescloudd_only(g_proc);
 	g_is_fp_guard_only = rw_proc_is_fp_guard_only(g_proc);
 	g_is_akd = (strcmp(g_proc, "akd") == 0);
+	/* Auth/store traffic diag: the AK re-auth dies with NSURLErrorDomain:-1005 and the
+	 * escrow 401 hides behind com.apple.sbd. Dump the URL, headers and the status/body
+	 * head for these four so the failing hop is visible without another guess. */
+	if (g_is_appstored || g_is_akd || strcmp(g_proc, "ind") == 0 || g_is_preferences ||
+	    strcmp(g_proc, "com.apple.sbd") == 0) {
+		rw_install_sbd_http_diag_hooks();
+	}
 	g_is_mad = (strcmp(g_proc, "mobileactivationd") == 0);
 	g_is_installd = (strcmp(g_proc, "installd") == 0 || strcmp(g_proc, "installcoordinationd") == 0);
 	g_is_cdpd = (strcmp(g_proc, "cdpd") == 0);
@@ -23236,9 +23243,6 @@ redwood_store26_init(void)
 			rw_cloudd_register_add_image_if_needed();
 		} else if (is_pcs_sync) {
 			rw_install_nserror_diag_hooks();
-			if (strcmp(g_proc, "com.apple.sbd") == 0) {
-				rw_install_sbd_http_diag_hooks();
-			}
 		}
 		if (g_is_cloudd || is_pcs_sync ||
 		    rw_store_should_log_boot_banner(false, false, g_store_verbose)) {
