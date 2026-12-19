@@ -23038,6 +23038,7 @@ rw_sbd_diag_dump_req(id req, const char *tag)
 	NSMutableString *mhs;
 	NSString *urls;
 	NSString *meth;
+	NSString *body;
 
 	if (req == nil || ![req isKindOfClass:[NSURLRequest class]]) {
 		return;
@@ -23045,31 +23046,37 @@ rw_sbd_diag_dump_req(id req, const char *tag)
 	r = (NSURLRequest *)req;
 	urls = r.URL.absoluteString != nil ? r.URL.absoluteString : @"?";
 	meth = r.HTTPMethod != nil ? r.HTTPMethod : @"?";
-	mhs = [NSMutableString stringWithCapacity:160];
+	body = @"";
+	mhs = [NSMutableString stringWithCapacity:400];
 	for (NSString *k in r.allHTTPHeaderFields) {
 		NSString *v;
 		NSString *trim;
 		if (![k isKindOfClass:[NSString class]]) {
 			continue;
 		}
-		if (![k hasPrefix:@"X-Apple"] && ![k hasPrefix:@"X-MMe"] &&
-		    [k caseInsensitiveCompare:@"Authorization"] != NSOrderedSame &&
-		    [k caseInsensitiveCompare:@"Content-Type"] != NSOrderedSame) {
-			continue;
-		}
 		v = [r.allHTTPHeaderFields objectForKey:k];
 		if (![v isKindOfClass:[NSString class]]) {
 			continue;
 		}
-		trim = v.length > 40 ? [v substringToIndex:40] : v;
-		[mhs appendFormat:@"%@=%s ", k, trim.UTF8String != NULL ? trim.UTF8String : ""];
+		trim = v.length > 60 ? [v substringToIndex:60] : v;
+		[mhs appendFormat:@"%@=%s; ", k, trim.UTF8String != NULL ? trim.UTF8String : ""];
 	}
 	hs = [NSString stringWithString:mhs];
-	rw_log("redwood_store[sbd-diag]: %s %s %s hdr={%s} body=%lu\n",
+	if ([r.HTTPBody isKindOfClass:[NSData class]] && r.HTTPBody.length > 0) {
+		NSUInteger n = r.HTTPBody.length > 700 ? (NSUInteger)700 : r.HTTPBody.length;
+		NSData *head = [r.HTTPBody subdataWithRange:NSMakeRange(0, n)];
+		NSString *s = [[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding];
+		if (s != nil) {
+			body = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+		}
+	} else if (r.HTTPBodyStream != nil) {
+		body = @"(stream)";
+	}
+	rw_log("redwood_store[sbd-diag]: %s %s %s hdr={%s} body=%s\n",
 	    tag, meth.UTF8String != NULL ? meth.UTF8String : "?",
 	    urls.UTF8String != NULL ? urls.UTF8String : "?",
 	    hs.UTF8String != NULL ? hs.UTF8String : "",
-	    (unsigned long)r.HTTPBody.length);
+	    body.UTF8String != NULL ? body.UTF8String : "");
 }
 
 static id
@@ -23091,7 +23098,7 @@ hook_sbd_task_cb(id self, SEL _cmd, id req, void (^handler)(NSData *, NSURLRespo
 				st = (long)((NSHTTPURLResponse *)resp).statusCode;
 			}
 			if ([data isKindOfClass:[NSData class]] && data.length > 0) {
-				NSUInteger n = data.length > 200 ? (NSUInteger)200 : data.length;
+				NSUInteger n = data.length > 700 ? (NSUInteger)700 : data.length;
 				NSData *head = [data subdataWithRange:NSMakeRange(0, n)];
 				NSString *s = [[NSString alloc] initWithData:head encoding:NSUTF8StringEncoding];
 				if (s != nil) {
