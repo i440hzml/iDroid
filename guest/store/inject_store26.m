@@ -23284,6 +23284,20 @@ rw_install_sbd_http_diag_hooks(void)
 	rw_log("redwood_store[%s]: http diag hooks armed (%d)\n", g_proc, n);
 }
 
+/* Find My daemons: their HTTP traffic is invisible today (device list spinner,
+ * "Share My Location" toggle dead), so arm the same NSURLSession/NSError
+ * diagnostics here and keep the akpu->cku keychain compat they already needed.
+ */
+static bool
+rw_proc_is_findmy_diag_only(const char *p)
+{
+	return p != NULL && (strcmp(p, "findmylocated") == 0 ||
+	    strcmp(p, "findmydeviced") == 0 ||
+	    strcmp(p, "searchpartyd") == 0 ||
+	    strcmp(p, "fmfd") == 0 ||
+	    strcmp(p, "FindMyDeviceSharing") == 0);
+}
+
 __attribute__((constructor))
 static void
 redwood_store26_init(void)
@@ -23331,6 +23345,15 @@ redwood_store26_init(void)
 	g_is_icloud_kc_only = rw_proc_is_icloud_kc_only(g_proc);
 	g_is_apsd = rw_proc_is_apsd_only(g_proc);
 	g_is_fp_diag_only = rw_fp_diag_proc_match(g_proc);
+	if (rw_proc_is_findmy_diag_only(g_proc)) {
+		g_needs_kc_compat = true;
+		install_akd_kc_hooks();
+		install_http3_session_hooks();
+		rw_install_nserror_diag_hooks();
+		rw_install_sbd_http_diag_hooks();
+		rw_log("redwood_store[%s]: loaded (findmy_diag=1 kc=1)\n", g_proc);
+		return;
+	}
 	g_wants_vfx = rw_store_proc_wants_vfx(g_proc);
 	if (g_is_fp_diag_only) {
 		if (g_is_icloud_kc_only) {
