@@ -23190,7 +23190,36 @@ rw_sbd_escrow_fake(id req, NSData **pdata, NSURLResponse **presp)
 	}
 	u = [(NSURLRequest *)req URL];
 	s = u.absoluteString;
-	if (s == nil || ![s containsString:@"escrowproxy"] || ![s containsString:@"get_records"]) {
+	if (s == nil || ![s containsString:@"escrowproxy"]) {
+		return NO;
+	}
+	/* get_club_cert 也一起假成功：真正的 club 证书拿不到（401 -3001），
+	 * 先给一个"成功但无证书"的响应，看 sbd 是继续往下建 PCS 还是报解析错误。 */
+	if ([s containsString:@"get_club_cert"]) {
+		mode = rw_escrow_fake_mode();
+		if (mode <= 0) {
+			return NO;
+		}
+		body = @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>success</key><true/></dict></plist>";
+		fake = [body dataUsingEncoding:NSUTF8StringEncoding];
+		if (fake == nil) {
+			return NO;
+		}
+		hdrs = @{ @"Content-Type" : @"text/xml; charset=UTF-8" };
+		r2 = nil;
+		if ([NSHTTPURLResponse instancesRespondToSelector:@selector(initWithURL:statusCode:HTTPVersion:headerFields:)]) {
+			r2 = [[NSHTTPURLResponse alloc] initWithURL:u statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:hdrs];
+		}
+		if (r2 == nil) {
+			return NO;
+		}
+		*pdata = fake;
+		*presp = r2;
+		rw_log("redwood_store[%s-diag]: escrow-fake club mode=%d applied url=%s\n",
+		    g_proc, mode, s.UTF8String != NULL ? s.UTF8String : "?");
+		return YES;
+	}
+	if (![s containsString:@"get_records"]) {
 		return NO;
 	}
 	mode = rw_escrow_fake_mode();
