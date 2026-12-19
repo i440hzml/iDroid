@@ -273,7 +273,6 @@ var accountServiceLabels = []string{
 	"com.apple.icloud.searchpartyd",
 }
 
-
 // Daemons an earlier prune disabled that apps turned out to need: disableDaemons takes them
 // out of disabled.plist again on roots that have them there.
 //
@@ -410,8 +409,6 @@ var launchdReenabledLabels = append([]string{
 	"com.apple.duetexpertd",
 	"com.apple.mobileassetd",
 	"com.apple.corespotlightservice",
-	"com.apple.searchd",
-	"com.apple.spotlight.IndexAgent",
 	"com.apple.bookassetd",
 	"com.apple.financed",
 	"com.apple.ScreenTimeAgent",
